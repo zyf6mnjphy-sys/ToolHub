@@ -7,7 +7,12 @@ umask 077
 [[ "$APP" == "ToolHub" && "$BUNDLE_ID" == "com.personal.toolhub" ]]
 dir="$(mktemp -d "$RUNNER_TEMP/sign.XXXXXXXX")"
 kc="$dir/release.keychain-db"
+trust_added=false
 cleanup() {
+    if [[ "$trust_added" == true ]]; then
+        sudo -n /usr/bin/security remove-trusted-cert -d "$dir/leaf.cer" >/dev/null 2>&1 || true
+        sudo -n /usr/bin/security delete-certificate -Z "$pin" /Library/Keychains/System.keychain >/dev/null 2>&1 || true
+    fi
     security delete-keychain "$kc" >/dev/null 2>&1 || true
     rm -rf "$dir"
 }
@@ -26,11 +31,36 @@ unset password
 # The keychain selector and the macOS DR use SHA-1. Pin the full certificate with SHA-256 separately.
 selector='a55893e233afaf563bb73fe21e0dad2179e11a2f'
 pin='aee134729297d35fae6a1baafe83e8a11f8126426a8bdf72bfc16fb7aad752e0'
+# Only an isolated GitHub VM may change its search list or use the scoped trust fallback.
+hosted=false
+if [[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_ENVIRONMENT:-}" == github-hosted ]]; then
+    hosted=true
+    security list-keychains -d user -s "$kc"
+fi
+identity="$(printf '%s' "$selector" | tr '[:lower:]' '[:upper:]')"
+security find-identity -p codesigning "$kc" | grep -F "$identity" >/dev/null || {
+    echo 'The expected signing identity is missing from the temporary keychain.' >&2
+    exit 1
+}
 sign_target() {
     local target="$1" identifier="$2" dr leaf
     dr="identifier \"$identifier\" and certificate leaf = H\"$selector\""
-    codesign --force --keychain "$kc" --sign "$selector" --identifier "$identifier" \
-        --timestamp=none --requirements "=designated => $dr" "$target"
+    local args=(--force --sign "$identity" --identifier "$identifier" --timestamp=none
+                --requirements "=designated => $dr" "$target")
+    echo "Signing $identifier"
+    if ! codesign --keychain "$kc" "${args[@]}"; then
+        # Some macOS releases filter self-signed identities out of codesign's
+        # lookup. Only retry with the pinned public leaf, for code signing
+        # on this disposable hosted VM. Nothing is installed on client Macs.
+        [[ "$hosted" == true && "$trust_added" == false ]] || exit 1
+        security find-certificate -p "$kc" | /usr/bin/openssl x509 -outform DER -out "$dir/leaf.cer"
+        [[ "$(shasum -a 256 "$dir/leaf.cer" | cut -d' ' -f1)" == "$pin" ]] || exit 1
+        echo 'Retrying with a temporary code-signing trust setting for this leaf'
+        trust_added=true
+        sudo -n /usr/bin/security add-trusted-cert -d -r trustRoot -p codeSign \
+            -k /Library/Keychains/System.keychain "$dir/leaf.cer"
+        codesign "${args[@]}"
+    fi
     codesign --verify --strict "-R=$dr" "$target"
     codesign -d --extract-certificates="$dir/leaf" "$target"
     leaf="$(shasum -a 256 "$dir/leaf0" | cut -d' ' -f1)"
