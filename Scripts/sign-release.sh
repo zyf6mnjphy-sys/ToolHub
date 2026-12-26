@@ -1,0 +1,43 @@
+#!/bin/bash
+# Called only by the release job, on a fresh machine. Never run the downloaded app.
+set -euo pipefail
+umask 077
+: "${MACOS_CODESIGN_P12:?missing signing certificate}" "${MACOS_CODESIGN_PASSWORD:?missing signing password}"
+: "${RUNNER_TEMP:?}" "${APP:?}" "${BUNDLE_ID:?}"
+[[ "$APP" == "ToolHub" && "$BUNDLE_ID" == "com.personal.toolhub" ]]
+dir="$(mktemp -d "$RUNNER_TEMP/sign.XXXXXXXX")"
+kc="$dir/release.keychain-db"
+cleanup() {
+    security delete-keychain "$kc" >/dev/null 2>&1 || true
+    rm -rf "$dir"
+}
+trap cleanup EXIT
+printf '%s' "$MACOS_CODESIGN_P12" | /usr/bin/base64 -D > "$dir/identity.p12"
+unset MACOS_CODESIGN_P12
+password="$(/usr/bin/openssl rand -hex 32)"
+security create-keychain -p "$password" "$kc"
+security unlock-keychain -p "$password" "$kc"
+security import "$dir/identity.p12" -k "$kc" -P "$MACOS_CODESIGN_PASSWORD" -T /usr/bin/codesign >/dev/null
+unset MACOS_CODESIGN_PASSWORD
+rm "$dir/identity.p12"
+security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password" "$kc" >/dev/null
+unset password
+
+# The keychain selector and the macOS DR use SHA-1. Pin the full certificate with SHA-256 separately.
+selector='a55893e233afaf563bb73fe21e0dad2179e11a2f'
+pin='aee134729297d35fae6a1baafe83e8a11f8126426a8bdf72bfc16fb7aad752e0'
+sign_target() {
+    local target="$1" identifier="$2" dr leaf
+    dr="identifier \"$identifier\" and certificate leaf = H\"$selector\""
+    codesign --force --keychain "$kc" --sign "$selector" --identifier "$identifier" \
+        --timestamp=none --requirements "=designated => $dr" "$target"
+    codesign --verify --strict "-R=$dr" "$target"
+    codesign -d --extract-certificates="$dir/leaf" "$target"
+    leaf="$(shasum -a 256 "$dir/leaf0" | cut -d' ' -f1)"
+    [[ "$leaf" == "$pin" ]] || { echo 'Unexpected release certificate' >&2; exit 1; }
+    rm "$dir/leaf0"
+    codesign -d -r- "$target" 2>&1 | grep -Fx "designated => $dr" >/dev/null
+}
+app="$RUNNER_TEMP/release/$APP.app"
+sign_target "$app" "$BUNDLE_ID"
+codesign --verify --deep --strict "$app"
