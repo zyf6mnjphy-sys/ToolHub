@@ -1,5 +1,9 @@
 # ToolHub
 
+**Windows 10/11 x64** · [下载 Windows 版](https://github.com/zyf6mnjphy-sys/ToolHub/releases?q=windows-) · [构建记录](https://github.com/zyf6mnjphy-sys/ToolHub/actions/workflows/windows-release.yml)
+
+解压 ToolHub-windows-x64.zip 后双击 Install.cmd，安装到当前用户。需要 .NET Framework 4.8。主窗口或托盘面板按 Ctrl+Shift+U 手动检查更新。运行中每日匿名检查，确认后核对 GitHub 资产大小与 SHA-256，退出、安装并重启。请先保存工作并等待任务结束。安装包未做 Authenticode 签名。
+
 **ToolHub · macOS**　[下载 Apple Silicon 版](https://github.com/zyf6mnjphy-sys/ToolHub/releases/latest) · [检查更新与发布说明](MacUpdates.md) · [自动构建](https://github.com/zyf6mnjphy-sys/ToolHub/actions/workflows/mac-release.yml)
 
 ## Windows 10 / 11 x64

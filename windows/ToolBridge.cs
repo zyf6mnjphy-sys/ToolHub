@@ -201,6 +201,7 @@ internal static class ToolBridge
             else
             {
                 var handle = main.Handle;
+                WindowsUpdate.Attach(main);
                 update(null, EventArgs.Empty);
                 main.BeginInvoke(new MethodInvoker(() => Dispatch(cmd)));
             }
